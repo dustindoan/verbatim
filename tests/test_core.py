@@ -2,6 +2,8 @@
 
 import asyncio
 import io
+import subprocess
+import sys
 
 import av
 import numpy as np
@@ -175,3 +177,10 @@ def test_pcm_24k_becomes_16k_in_pieces_of_any_size():
     raw = (np.sin(np.arange(24_000) / 7) * 8000).astype("<i2").tobytes()
     out = [pcm.feed(raw[i : i + 333]) for i in range(0, len(raw), 333)]  # odd sizes split samples
     assert abs(sum(len(x) for x in out) - 16_000) < 200
+
+
+def test_onnxruntime_telemetry_is_off_before_it_loads():
+    # A fresh process: importing the package must set the switch before onnxruntime is loaded.
+    code = "import sys, verbatim, os; print(os.environ.get('ORT_DISABLE_TELEMETRY'), 'onnxruntime' in sys.modules)"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
+    assert out.split() == ["1", "False"]

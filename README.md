@@ -38,7 +38,7 @@ live on a Mac. Its first deployment will be Coral's Intel NUC, behind New API at
 | | |
 |---|---|
 | **Owns** | The model and its pinned revision, baked into the image; finding pauses (Silero VAD) and settling words; its key; its global limits; a built-in test clip for `/healthz` |
-| **Calls** | Nothing at run time: the weights are in the image, so a start needs no network |
+| **Calls** | Nothing at run time: the weights are in the image, so a start needs no network, and onnxruntime's telemetry is switched off |
 | **Exposes** | On one port (8000): `POST /v1/audio/transcriptions`, `GET /v1/models`, `WS /v1/realtime?intent=transcription`, `GET /healthz`; and a Dockerfile |
 
 ```
