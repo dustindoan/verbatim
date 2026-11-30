@@ -1,0 +1,8 @@
+.venv/
+.models/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+# raw spike outputs quote real recordings: never committed
+spikes/**/run-*.txt
