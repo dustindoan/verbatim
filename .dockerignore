@@ -1,0 +1,8 @@
+.venv
+.models
+.git
+**/__pycache__
+.pytest_cache
+.ruff_cache
+spikes
+tests
