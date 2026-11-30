@@ -1,0 +1,8 @@
+FROM vb-cmp-rtstt
+RUN python - <<'PY'
+import example_fastapi_server.server as s
+p = s.__file__; t = open(p).read()
+i = t.index("def _create_recorder"); j = t.index('"spinner": False,', i)
+t = t[:j] + '"silero_deactivity_detection": True, ' + t[j:]
+open(p, "w").write(t); print("patched", p)
+PY
