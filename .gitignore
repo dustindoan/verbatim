@@ -8,3 +8,4 @@ __pycache__/
 spikes/**/run-*.txt
 spikes/**/run-*.jsonl
 spikes/nuc-capacity/live.wav
+spikes/**/run-*.json
