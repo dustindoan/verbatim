@@ -6,3 +6,6 @@ __pycache__/
 .ruff_cache/
 # raw spike outputs quote real recordings: never committed
 spikes/**/run-*.txt
+spikes/**/run-*.jsonl
+spikes/nuc-capacity/live.wav
+spikes/**/run-*.json

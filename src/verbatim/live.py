@@ -60,11 +60,13 @@ class LiveItem:
         self.last_hop = now
         self.silence_began: int | None = None  # the sample the current silence began at
         self.silent_frames = 0
-        self.pause_at: int | None = None  # set once that silence is a pause
+        # Where the pause that cut it began.
+        self.pause_at: int | None = None
         self.interim_waiting = False
-        self.pause_waiting = False
-        self.cut_when_heard = False  # a long pause came while its pause hearing was out: cut on that
         self.quiet: list[int] = []  # the end samples of this item's silent VAD frames
+        self.speech_at = start  # where its speech began, for speech_started
+        self.speech_frames = 0
+        self.announced = False  # speech_started sent: only once it holds MIN_SPEECH_SECONDS of speech
         self.sent = ""
 
 
@@ -234,7 +236,7 @@ class Session:
         if it is not None:
             if self.total - it.start >= WINDOW:
                 self.cut_window(it)
-            elif self.total - it.last_hop >= HOP and not it.interim_waiting:
+            elif self.total - it.last_hop >= HOP and not it.interim_waiting and it.announced:
                 it.last_hop = self.total
                 self.hear_interim(it)
         self.trim()
@@ -242,6 +244,9 @@ class Session:
     def commit(self) -> None:
         """The mic was released: settle everything heard so far, now."""
         if self.item is not None:
+            if not self.item.announced:  # too little speech to be an item
+                self.item = None
+                return
             self.close_with_final(self.item, self.total, "commit")
 
     def clear(self) -> None:
@@ -257,23 +262,40 @@ class Session:
         it = self.item
         if it is None:
             if p >= SPEECH:
-                self.open(max(end - FRAME - PREROLL, self.floor, self.origin), speech_at=end - FRAME)
+                # Heard alone, from its pre-roll, as Perennial's dictation spike heard its pieces: no
+                # audio from before the last cut, so nothing can be heard twice. Context from the item
+                # before was tried: reaching back into a dictated number's "nine nine nine", Parakeet
+                # dropped the "seven four" after it (spikes/seams).
+                speech = end - FRAME
+                self.open(max(speech - PREROLL, self.floor), speech_at=speech)
+                self.item.speech_frames = 1
             return
         if p >= SPEECH:
-            it.silent_frames, it.silence_began, it.pause_at, it.cut_when_heard = 0, None, None, False
+            it.silent_frames, it.silence_began = 0, None
+            it.speech_frames += 1
+            if not it.announced and it.speech_frames * FRAME_SECONDS >= c.MIN_SPEECH_SECONDS:
+                self.announce(it)
         elif p < SILENCE:
             it.quiet.append(end)
             if it.silence_began is None:
                 it.silence_began = end - FRAME
             it.silent_frames += 1
-            silent = it.silent_frames * FRAME_SECONDS
-            if it.pause_at is None and silent >= c.PAUSE_SECONDS:
+            if it.pause_at is None and it.silent_frames * FRAME_SECONDS >= self.pause_seconds(it, end):
                 it.pause_at = it.silence_began
-                self.hear_pause(it)
-            if silent >= c.LONG_PAUSE_SECONDS:
-                self.cut_long_pause(it)
+                self.cut_pause(it)
 
-    def open(self, start: int, speech_at: int, keep_from: int | None = None) -> None:
+    def pause_seconds(self, it: LiveItem, now: int) -> float:
+        """How long a silence makes a pause: shorter once the item's own speech (its context left out)
+        has run LONG_ITEM_SECONDS."""
+        long = now - max(it.start, int(it.keep_from * c.RATE)) >= c.LONG_ITEM_SECONDS * c.RATE
+        return c.SHORT_PAUSE_SECONDS if long else c.PAUSE_SECONDS
+
+    def announce(self, it: LiveItem) -> None:
+        it.announced = True
+        self.stats["items"] += 1
+        self.emit("input_audio_buffer.speech_started", audio_start_ms=ms(it.speech_at), item_id=it.id)
+
+    def open(self, start: int, speech_at: int, keep_from: int | None = None, announce: bool = False) -> None:
         """Open an item whose audio begins at `start`, moved onto the grid: down, unless that would
         reach before the last cut or the buffer, then up. An item with left context (`keep_from`)
         reaches back past the cut on purpose: it keeps only the words from `keep_from` on."""
@@ -283,8 +305,9 @@ class Session:
         if start < low:
             start += GRID
         self.item = LiveItem(start, self.total, keep_from)
-        self.stats["items"] += 1
-        self.emit("input_audio_buffer.speech_started", audio_start_ms=ms(speech_at), item_id=self.item.id)
+        self.item.speech_at = speech_at
+        if announce:
+            self.announce(self.item)
 
     # ── hearings ────────────────────────────────────────────────────────────────────────────────
 
@@ -292,15 +315,10 @@ class Session:
         return self.buffer[start - self.origin : end - self.origin]
 
     def hear_interim(self, it: LiveItem) -> None:
+        """Hear the item as it is when a worker gets to it, for its grey text. One at a time per item;
+        under load the scheduler skips it rather than queue it."""
         it.interim_waiting = True
-        self._hear(it, INTERIM, lambda: it.__setattr__("interim_waiting", False))
 
-    def hear_pause(self, it: LiveItem) -> None:
-        if not it.pause_waiting:
-            it.pause_waiting = True
-            self._hear(it, FINAL, lambda: it.__setattr__("pause_waiting", False))
-
-    def _hear(self, it: LiveItem, priority: int, done) -> None:
         def prepare():
             if self.closed or self.item is not it:
                 return None
@@ -308,7 +326,7 @@ class Session:
             return lambda: Hearing(self.hear(audio, it), end / c.RATE)
 
         def finished(f: asyncio.Future) -> None:
-            done()
+            it.interim_waiting = False
             if f.cancelled():
                 return
             if f.exception() is None:
@@ -317,28 +335,16 @@ class Session:
                 self.stats["skipped"] += 1
             else:
                 log.error("live session=%s hearing failed: %r", self.id, f.exception())
-            if it.cut_when_heard and self.item is it and not self.closed:
-                self.close_with_final(it, it.pause_at, "long_pause_heard")
 
-        self.scheduler.submit(priority, prepare).add_done_callback(finished)
+        self.scheduler.submit(INTERIM, prepare).add_done_callback(finished)
 
     def hear(self, audio: np.ndarray, it: LiveItem) -> list[Word]:
         """On a worker thread: the item's words in `audio`, which starts at the item's start."""
         return [w for w in self.engine.hear(audio, it.start / c.RATE) if w.start >= it.keep_from]
 
     def heard(self, it: LiveItem, hearing: Hearing) -> None:
-        if self.closed or self.item is not it:
+        if self.closed or self.item is not it or not it.item.add(hearing):
             return
-        if not it.item.add(hearing):
-            if it.cut_when_heard and not it.pause_waiting:  # the hearing it waited for came back stale
-                self.close_with_final(it, it.pause_at, "long_pause_heard")
-            return
-        if it.cut_when_heard:
-            return self.cut_long_pause(it)
-        if it.pause_at is not None:
-            words = it.item.at_pause(it.pause_at / c.RATE)
-            if words is not None:
-                return self.complete(it, words, it.pause_at, "pause")
         if it.item.text and it.item.text != it.sent:
             it.sent = it.item.text
             self.stats["interims"] += 1
@@ -346,19 +352,17 @@ class Session:
 
     # ── cuts ────────────────────────────────────────────────────────────────────────────────────
 
-    def cut_long_pause(self, it: LiveItem) -> None:
-        # Reuse the latest hearing only if it heard a quarter second past the pause's start, so a
-        # word ending just as the silence began was heard whole.
-        if it.cut_when_heard and it.pause_waiting:
-            return  # already waiting on the pause hearing
-        words = it.item.at_long_pause(it.pause_at / c.RATE + 0.25)
-        if words is not None:
-            self.complete(it, words, it.pause_at, "long_pause")
-        elif it.pause_waiting:
-            # The pause hearing is out and heard past the pause: cut on it rather than hear it all again.
-            it.cut_when_heard = True
-        else:
-            self.close_with_final(it, it.pause_at, "long_pause_heard")
+    def cut_pause(self, it: LiveItem) -> None:
+        """A pause: cut the item where it began, as soon as it is found, and hear the item once more
+        up to now (the pause's own silence after its last word), keeping the words that start before
+        the pause. That one hearing is what settles it. A second of right context was tried here: when
+        it caught the start of the next utterance, Parakeet wrote nothing for a short item at all, and
+        a dictated number lost two digits (spikes/seams). An item with too little speech to have been
+        announced is dropped without a word: it was a breath or a click."""
+        if not it.announced:
+            self.item = None
+            return
+        self.close_with_final(it, it.pause_at, "pause", before=it.pause_at)
 
     def cut_window(self, it: LiveItem) -> None:
         """The window reached its limit mid-speech. Cut in its quietest moment, where no word can be
@@ -368,14 +372,28 @@ class Session:
         cut = quietest(it.quiet, int(it.keep_from * c.RATE) + 3 * c.RATE, self.total - c.RATE)
         if cut is not None:
             self.close_with_final(it, cut, "window_quiet", mid_speech=True)
-            return self.open(cut - LEFT_CONTEXT, speech_at=cut, keep_from=cut)
+            return self.continue_after(it, cut)
         settled = it.item.at_last_settled()
         if settled is None:
             return self.close_with_final(it, self.total, "window_heard")
         words, cut_at = settled
         cut = max(it.start, min(round(cut_at * c.RATE / GRID) * GRID, self.total))
         self.complete(it, words, cut, "window_settled")
-        self.open(cut - LEFT_CONTEXT, speech_at=cut, keep_from=cut)
+        self.continue_after(it, cut)
+
+    def continue_after(self, it: LiveItem, cut: int) -> None:
+        """After a cut where speech may have gone on: what followed the cut is the next item's, heard
+        from a little before the cut, and it takes over the silence it is in now, if any. If nothing
+        but silence has followed the cut, there is no next item yet: the next speech opens one."""
+        if it.silence_began is not None and it.silence_began <= cut:
+            return
+        self.open(cut - LEFT_CONTEXT, speech_at=cut, keep_from=cut, announce=True)
+        nxt = self.item
+        nxt.quiet = [f for f in it.quiet if f - FRAME >= cut]
+        if it.silence_began is not None:
+            nxt.silence_began, nxt.silent_frames = it.silence_began, it.silent_frames
+            if nxt.silent_frames * FRAME_SECONDS >= self.pause_seconds(nxt, self.total):
+                nxt.pause_at = nxt.silence_began
 
     def _cut(self, it: LiveItem, cut: int, kind: str) -> None:
         self.cuts[kind] = self.cuts.get(kind, 0) + 1
@@ -394,14 +412,18 @@ class Session:
             "conversation.item.input_audio_transcription.completed", item_id=item_id, content_index=0, transcript=text
         )
 
-    def close_with_final(self, it: LiveItem, cut: int, kind: str, mid_speech: bool = False) -> None:
-        """Cut at `cut`, and hear the item once more, whole, for its completed text. It is heard to
-        the newest audio: after a long pause that is silence, and after a commit it is the cut. A cut
-        mid-speech hears a little past the cut for context, as the next item hears a little before
+    def close_with_final(
+        self, it: LiveItem, cut: int, kind: str, mid_speech: bool = False, before: int | None = None
+    ) -> None:
+        """Cut at `cut`, and hear the item once more, whole, for its completed text: the one hearing
+        that settles it. After a commit it is heard to the newest audio, which is the cut. Otherwise
+        (`mid_speech`) it hears RIGHT_CONTEXT past the cut, as the next item hears LEFT_CONTEXT before
         it, and keeps only the words that start before the cut: a word's start decides its item."""
         until = min(cut + RIGHT_CONTEXT, self.total) if mid_speech else self.total
         audio = self.window(it.start, until).copy()
-        before = cut / c.RATE if mid_speech else None
+        if mid_speech:
+            before = cut
+        before = None if before is None else before / c.RATE
         self._cut(it, cut, kind)
 
         def finished(f: asyncio.Future) -> None:
@@ -426,7 +448,8 @@ class Session:
         self.scheduler.submit(FINAL, prepare).add_done_callback(finished)
 
     def trim(self) -> None:
-        keep = self.item.start if self.item is not None else max(self.total - PREROLL - 2 * FRAME, self.floor)
+        # Between items, keep enough for the next one's pre-roll and left context.
+        keep = self.item.start if self.item is not None else self.total - PREROLL - LEFT_CONTEXT - 2 * FRAME
         if keep > self.origin:
             self.buffer = self.buffer[keep - self.origin :]
             self.origin = keep

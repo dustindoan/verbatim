@@ -27,12 +27,9 @@ def words(text: str) -> list[str]:
     return [w for w in (re.sub(r"[^\w']", "", t.lower()) for t in text.split()) if w]
 
 
-def diff(ref: list[str], hyp: list[str]) -> list[str]:
-    out = []
-    for op, a1, a2, b1, b2 in difflib.SequenceMatcher(a=ref, b=hyp, autojunk=False).get_opcodes():
-        if op != "equal":
-            out.append(f"{op}: {' '.join(ref[a1:a2])!r} -> {' '.join(hyp[b1:b2])!r}")
-    return out
+def diff(ref: list[str], hyp: list[str]) -> list[tuple[str, list[str], list[str]]]:
+    ops = difflib.SequenceMatcher(a=ref, b=hyp, autojunk=False).get_opcodes()
+    return [(op, ref[a1:a2], hyp[b1:b2]) for op, a1, a2, b1, b2 in ops if op != "equal"]
 
 
 async def main(url: str, key: str) -> None:
@@ -49,14 +46,14 @@ async def main(url: str, key: str) -> None:
         content = [w for w in live if w not in FILLERS]
         ref = [w for w in words(refs[f"{name}.wav"]) if w not in FILLERS]
         changes = diff(ref, content)
-        edits = sum(max(len(c.split("'")[1].split()), len(c.split("'")[3].split())) for c in changes)
+        edits = sum(max(len(a), len(b)) for _, a, b in changes)
         total["ref"] += len(ref)
         total["edits"] += edits
         total["fillers"] += fillers
         items = sum(e["type"] == "input_audio_buffer.committed" for e in events)
         print(f"== {name}: {len(ref)} words whole, {edits} word edits apart, {fillers} fillers, {items} items")
-        for c in changes:
-            print("   ", c)
+        for op, a, b in changes:
+            print(f"    {op}: {' '.join(a)!r} -> {' '.join(b)!r}")
     print(
         f"TOTAL: {total['edits']} edits over {total['ref']} words ({total['edits'] / total['ref']:.1%}), "
         f"{total['fillers']} fillers"

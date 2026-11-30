@@ -119,7 +119,7 @@ A request naming any other model gets a **400** (`model_not_found`).
   drop the upstream socket without one.
 - **It ends after 60 s without audio** (`session_expired`), or after 30 minutes in all.
 
-**Live sessions are capped for the whole service** (6 by default; see
+**Live sessions are capped for the whole service** (2 by default; see
 [Capacity](#capacity)). A connection over the cap is accepted, sent `error` `server_busy`, and closed
 with code 1013 ("try again later").
 
@@ -168,40 +168,46 @@ What a gateway in front can rely on, and what it must do:
 
 ## How it hears
 
-This is the service's own business and can change without any client changing.
+This is the service's own business and can change without any client changing. The cut rules are
+Perennial's dictation spike's, which the NUC measured fastest.
 
 1. **Silero VAD** marks speech and silence as audio arrives: about a millisecond per 32 ms frame.
-2. **While someone talks,** the service re-hears the current window every *hop* (0.6 s): the audio
-   since the last cut, plus 0.3 s before speech began. It sends the result as `interim`.
-3. **Words settle** when two hearings in a row agree on them: the longest common prefix ("local
-   agreement", as in whisper_streaming).
-4. **A cut happens at a pause only if the words before the pause have already settled, on hearings
-   that included audio after it.**
-   - So a phrase that spans a short pause is heard whole before it's split.
-   - A long pause (1 s) or a `commit` forces a cut. It reuses the latest hearing if that one heard
-     past the pause, and hears the item once more if not.
-5. **A window of 15 s with no pause is cut mid-speech, in its quietest moment.** The cut goes in a
-   quiet run of at least 0.22 s, so no word is split.
-   - The item cut is heard once more, with 1 s past the cut. The next item hears 2 s before the cut.
-   - Each keeps the words that start on its side, so a word near the cut is heard with context and
-     goes to exactly one item.
-   - With no quiet run that long, the cut falls before the first word not yet settled.
-6. **Every hearing starts on one grid of the model's 80 ms frames,** counted from the session's
-   start, so the same word gets the same start time in every hearing.
-   - Without this, two hearings put the "seven" of a health number on either side of a cut, and
-     neither item kept it (`spikes/seams/`).
-7. **At a cut,** the item's words become `completed`, and its audio is dropped from memory.
+2. **An item opens when speech starts,** from 0.3 s before it, and never from before the last cut.
+   - It is announced (`speech_started`) once it holds 0.2 s of speech.
+   - Anything shorter, a breath or a click, is dropped without a word.
+3. **While someone talks,** the item is heard again every 0.6 s, on its own. The result is the
+   `interim`, which may still change.
+4. **A pause ends the item:** 0.4 s of silence, or 0.16 s once the item has run 8 s.
+   - It is cut where the silence began.
+   - It is heard once more, alone, to the end of that silence. Those words are `completed`.
+   - That one hearing is all a pause costs.
+5. **15 s without a pause cuts the item mid-speech, in its quietest moment.** That is rare, because
+   the shorter pause after 8 s usually comes first.
+   - The cut goes in a quiet run of at least 0.22 s.
+   - The item cut is heard with 1 s past the cut, and the next item with 2 s before it.
+   - Each keeps the words that start on its side, all on one 80 ms grid, so no word is lost or
+     heard twice.
+6. **A `commit` settles at once:** the item is heard to the newest audio.
+7. **At a cut,** the item's audio is dropped from memory.
 
-**Priority:** finals first, then whole clips, then interims.
-- Under load an interim is skipped, not queued. Everyone's grey text updates less often, and nobody
-  falls behind.
-- **Why step 4 exists:** cutting at every short pause and hearing each piece alone turned "it is
-  maybe 10 degrees" into "it is named / Maybe 10 degrees" (LocalAI with the same model, 2026-11-29).
-- **How close live comes to hearing the whole clip:** see [spikes/seams](spikes/seams/README.md). On
-  three real recordings it was 30 word edits from whole-clip v2 over 258 words.
-  - Most of those are formatting: numbers in words where the whole clip has digits, "gonna" for
-    "going to".
-  - It wrote 11 fillers.
+**Priority:** finals first, then whole clips, then interims. Under load an interim is skipped, not
+queued: grey text updates less often, and nobody falls behind.
+
+**Why each item is heard alone** ([spikes/seams](spikes/seams/README.md)):
+- **Context around an item was tried, three ways.** It made Parakeet drop words it heard fine on its
+  own: "seven four" from a dictated health number disappeared every time.
+  - With 1 s after the pause, the window caught the start of the next "um", and Parakeet wrote
+    nothing.
+  - With 2 s before the item, the window reached back into the number's "nine nine nine", and
+    Parakeet heard only those.
+- **Agreement between two hearings got everything right, but slowly.** On the NUC it settled words
+  in 3 s for one talker and 13 s for six.
+- **Heard alone, on Dustin's three recordings,** the number came out whole. The text was 49 word
+  edits over 258 words from v2 hearing each clip whole.
+  - Most of the edits are numbers written in words, and repeats and ums that were really said.
+  - One ending was misheard: "go from there" became "for now".
+- **What's left open:** a phrase split by a short pause can come out differently from how it would
+  have been heard whole ("Quinn" / "three").
 
 ## The model
 
@@ -226,23 +232,21 @@ conversion is by istupakov.
 
 ## Capacity
 
-Measured 2026-11-27 on an Intel i7-7567U: 2 cores, 4 threads, AVX2 and no AVX-512. The container
-was capped at `cpus: 3`, with two workers of one onnxruntime thread each. It was measured with the
-spike's simpler loop, before this service was written: one hearing at each pause, none for
-agreement or for context at cuts. This service's own loop is still to be measured there.
+**The NUC is a trial host, for one person at a time,** not production hardware. Measured
+2026-11-30 (`spikes/nuc-capacity/`):
+- **Host:** an Intel i7-7567U, 2 cores and 4 threads.
+- **Limits:** capped at `cpus: 3`, two workers of one thread each.
+- **Audio:** each talker spoke without stopping.
 
-- **Whole clips:** 6.7 to 9.6× real time at 2 threads. **Two threads beat four:** hyperthreads only
-  contend.
-- **Ceiling:** about 10 s of audio heard per second, however the threads and workers are split.
-- **Live, six people talking without pause:**
-  - settled words 1.8 s after the pause at the median, 3.2 s at p95;
-  - grey text updated every 2.4 s at the median;
-  - about 2.3 cores used.
-- Nobody fell behind, and neighbours on the box didn't notice.
-- **Memory:** 1.2 GB loaded, 1.4 GB with six live sessions.
+| Talking at once | Settled words after the voice stops, p50 / p95 | Grey text every, p50 | Cores |
+| --- | --- | --- | --- |
+| 1 | 1.5 / 2.4 s | 0.7 s | 1.3 |
+| 2 | 1.9 / 2.7 s | 0.9 s | 2.2 |
 
-Real dictation pauses to think, so six non-stop talkers stand for more than six people dictating.
-The cap starts at 6 until a larger number is measured.
+- **Whole clips:** about 5× real time, on one worker's single thread.
+- **Memory:** 1.1 GB loaded, 1.4 GB in use.
+- **The live cap defaults to 2,** the most measured with this loop.
+- **The earlier agreement loop,** for comparison, settled words in 3 to 13 s from 1 to 6 talkers.
 
 ## Configuration
 
@@ -252,7 +256,7 @@ The cap starts at 6 until a larger number is measured.
 | `VERBATIM_PORT` | `8000` | |
 | `VERBATIM_WORKERS` | `2` | Hearings run at once |
 | `VERBATIM_THREADS` | `1` | onnxruntime threads per worker |
-| `VERBATIM_MAX_LIVE_SESSIONS` | `6` | The live cap, measured on the NUC |
+| `VERBATIM_MAX_LIVE_SESSIONS` | `2` | The live cap: two talkers were measured on the NUC |
 | `VERBATIM_MAX_QUEUED_CLIPS` | `4` | Whole clips waiting; not yet measured |
 | `VERBATIM_MODEL_DIR` | `/models` | Holds `parakeet/` and `silero/`; the image bakes them in |
 
