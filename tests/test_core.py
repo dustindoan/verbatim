@@ -61,18 +61,6 @@ def test_an_older_hearing_arriving_late_is_dropped():
     assert item.text == "a"
 
 
-def test_a_pause_cuts_only_when_both_hearings_heard_past_it_and_agree():
-    words = [w("go", 0.0), w("home", 0.5)]
-    item = Item()
-    item.add(Hearing(words, end=0.9))
-    item.add(Hearing(words, end=1.4))
-    assert item.at_pause(1.0) is None  # the earlier hearing ended before the pause began
-    item.add(Hearing(words, end=1.9))
-    assert [x.text for x in item.at_pause(1.0)] == ["go", "home"]
-    item.add(Hearing([*words, w("now", 1.6)], end=2.4))
-    assert item.at_pause(1.0) is None  # a word after the pause: speech went on
-
-
 def test_a_forced_cut_holds_back_the_last_word_when_nothing_follows_it():
     item = Item()
     words = [w("one", 0.0), w("two", 0.4), w("three", 0.8)]

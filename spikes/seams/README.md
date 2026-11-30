@@ -32,3 +32,36 @@ over the three clips.
 
 The raw outputs of the two measured runs (`run-*.txt`) stay out of the repository, because they
 quote the recordings.
+
+## 2026-11-30: one hearing per item
+
+**Question:** can each item be settled by one hearing at its pause, as Perennial's dictation spike did?
+On the NUC, agreement (two hearings past a pause) settled words in 3 to 13 s.
+
+**Results.** Every run below cut only at pauses. Edits are recounted the same way for every run; the
+first count broke on words with an apostrophe.
+
+| How the item at a pause is heard | Edits / 258 | Fillers | The health number |
+| --- | --- | --- | --- |
+| Agreement, from the run above | 33 | 11 | whole |
+| Once, to 1 s past the pause | 33 | 12 | lost "seven four" |
+| Once, to 1 s past the pause; a 0.16 s pause after 8 s | 35 | 15 | lost "seven four" |
+| Once, at the pause; the next item hears 2 s before it | 34 | 13 | lost "seven four" |
+| Once, at the pause, alone: the spike's way | 49 | 20 | whole |
+| The same, with the spike's 0.4 s pause and 0.2 s of minimum speech (this PR) | 49 | 26 | whole |
+
+**Why "seven four" was lost:** the context, not the phrase's length. The coral speech session probed
+84 windows around the phrase:
+
+| Window | Heard both words |
+| --- | --- |
+| From after the nines to the end of its pause | 34 of 36 |
+| Ending inside or past the next "um" | 17 of 36 (many came back empty) |
+| Starting back in the nines | 6 of 24 |
+
+**Heard alone,** pieces lose that context, and the rest of the text gets worse. "we'll see how that
+goes" became "let's see", and "go from there" became "for now".
+
+**With the spike's rules matched** (a 0.4 s pause, and items under 0.2 s of speech dropped), "we'll see
+how that goes" came back right. "go from there" was still heard as "for now". This is the version in
+this PR. Its NUC numbers are in `spikes/nuc-capacity/README.md`.

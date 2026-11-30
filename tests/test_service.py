@@ -10,7 +10,7 @@ import pytest
 import websockets
 from conftest import KEY, running
 from fakes import FakeEngine, pcm16, tone, wav
-from liveclient import completed_text, stream
+from liveclient import completed_text, settled, stream
 
 from verbatim.words import join
 
@@ -131,7 +131,19 @@ def test_long_speech_is_cut_without_losing_or_repeating_a_word(fake_server, quie
     events = live(fake_server, audio, speed=2)
     got = " ".join(items(events)).split()
     assert len(items(events)) >= 2
+    assert settled(events)  # every item that started completed, though the audio just stops
     assert got == whole(audio)
+
+
+def test_a_short_pause_cuts_after_speech_has_gone_on(fake_server):
+    # A 0.7 s pause: speech resumes before two hearings past the pause come back, as on the NUC.
+    a = [(t, 0.3) for t in np.arange(0.3, 4.0, 0.48)]
+    b = [(t, 0.3) for t in np.arange(4.7, 8.0, 0.48)]  # 0.74 s after the last word of a
+    audio = tone(a + b, 9.0)
+    events = live(fake_server, audio, speed=1)
+    assert settled(events)
+    assert " ".join(items(events)).split() == whole(audio)
+    assert len(items(events)) == 2
 
 
 def test_commit_settles_at_once(fake_server):
@@ -255,3 +267,10 @@ def test_an_idle_session_expires():
 def test_the_fake_is_faithful_to_its_own_rules():
     audio = tone([(0.3, 0.3), (1.0, 0.3)], 2.0)
     assert join(FakeEngine().hear(audio)).split() == ["w24", "w96"]
+
+
+def test_a_blip_too_short_to_be_speech_is_no_item(fake_server):
+    # Under 0.2 s of sound, then silence: no speech_started, nothing heard.
+    audio = tone([(0.5, 0.1)], 2.0)
+    events = live(fake_server, audio, wait_seconds=2)
+    assert not any(e["type"] == "input_audio_buffer.speech_started" for e in events)

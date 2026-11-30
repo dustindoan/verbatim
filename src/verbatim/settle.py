@@ -1,5 +1,5 @@
-"""Settling a live item's words, and deciding where it may be cut (README: How it hears, steps 3
-and 4). Pure: no audio, no model, no clock, so it is tested on its own."""
+"""A live item's hearings: its grey text, and the words two hearings agree on, which a forced cut
+with nowhere quiet to fall uses (README: How it hears). Pure: no audio, no model, no clock."""
 
 from dataclasses import dataclass
 
@@ -37,29 +37,6 @@ class Item:
         if self.previous is None or self.latest is None:
             return []
         return self.latest.words[: common_prefix(self.previous.words, self.latest.words)]
-
-    def at_pause(self, pause_at: float) -> list[Word] | None:
-        """The words to complete if the item may be cut at a pause that began at `pause_at`: every
-        word before it has settled, on two hearings that both heard audio after it, and neither heard
-        a word after it. None while that isn't so: then a phrase spanning the pause is still heard
-        whole, which is what turns "Quinn" + "three" into "Qwen three"."""
-        if self.previous is None or self.latest is None:
-            return None
-        if self.previous.end <= pause_at or self.latest.end <= pause_at:
-            return None
-        before = [w for w in self.latest.words if w.start < pause_at]
-        if len(before) < len(self.latest.words):
-            return None
-        if len(self.settled()) < len(before):
-            return None
-        return before
-
-    def at_long_pause(self, pause_at: float) -> list[Word] | None:
-        """For a forced cut at a long pause: the latest hearing's words, if it heard past the pause
-        (so no extra hearing is needed). None if it didn't: then the caller hears the item once more."""
-        if self.latest is None or self.latest.end <= pause_at:
-            return None
-        return [w for w in self.latest.words if w.start < pause_at]
 
     def at_last_settled(self) -> tuple[list[Word], float] | None:
         """For a forced cut mid-speech when the window has no quiet moment to cut in: the settled

@@ -13,11 +13,17 @@ PIECE_SECONDS = 30  # a whole clip longer than this is cut at pauses into pieces
 
 HOP_SECONDS = 0.6  # re-hear the live window this often while someone talks
 PREROLL_SECONDS = 0.3  # audio kept before speech starts, so its first sound is heard
-PAUSE_SECONDS = 0.5  # silence this long is a pause: the item may be cut there
-LONG_PAUSE_SECONDS = 1.0  # silence this long cuts the item whatever has settled
+# The cut rules are Perennial's dictation spike's (its page.html): a pause of 0.4 s ends an item, or
+# 0.16 s once it has run 8 s, and an item with under 0.2 s of speech is not an item.
+PAUSE_SECONDS = 0.4  # silence this long is a pause: the item is cut where it began
+MIN_SPEECH_SECONDS = 0.2  # an item is announced once it holds this much speech; a shorter one is dropped
+# Once an item has run this long, a shorter silence is enough, as in Perennial's dictation spike: it
+# cuts a long stretch of speech at the gaps between its phrases before the window forces a cut.
+LONG_ITEM_SECONDS = 8
+SHORT_PAUSE_SECONDS = 0.16
 MAX_WINDOW_SECONDS = 15  # an item this long is cut mid-speech, in its quietest moment
 LEFT_CONTEXT_SECONDS = 2.0  # after a cut mid-speech, the next item also hears this much before it
-RIGHT_CONTEXT_SECONDS = 1.0  # and the item cut hears this much after it, for its last words
+RIGHT_CONTEXT_SECONDS = 1.0  # the item cut hears this much after the cut, and is cut once it has come
 IDLE_SECONDS = 60  # a live session with no audio for this long ends
 SESSION_SECONDS = 30 * 60  # and no session lasts longer
 
@@ -28,7 +34,7 @@ class Config:
     port: int = 8000
     workers: int = 2
     threads: int = 1
-    max_live_sessions: int = 6
+    max_live_sessions: int = 2
     max_queued_clips: int = 4
     model_dir: Path = Path("/models")
     idle_seconds: float = IDLE_SECONDS
@@ -54,7 +60,7 @@ def from_env() -> Config:
         port=_int("VERBATIM_PORT", 8000),
         workers=_int("VERBATIM_WORKERS", 2),
         threads=_int("VERBATIM_THREADS", 1),
-        max_live_sessions=_int("VERBATIM_MAX_LIVE_SESSIONS", 6),
+        max_live_sessions=_int("VERBATIM_MAX_LIVE_SESSIONS", 2),
         max_queued_clips=_int("VERBATIM_MAX_QUEUED_CLIPS", 4),
         model_dir=Path(os.environ.get("VERBATIM_MODEL_DIR", "/models")),
     )
