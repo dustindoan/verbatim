@@ -1,0 +1,4 @@
+FROM coralstack/verbatim
+USER root
+RUN sed -i "s/^HOP_SECONDS = 0.6.*/HOP_SECONDS = 1e6/" /app/src/verbatim/config.py && grep -n HOP_SECONDS /app/src/verbatim/config.py
+USER verbatim

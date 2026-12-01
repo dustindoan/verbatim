@@ -109,6 +109,9 @@ A request naming any other model gets a **400** (`model_not_found`).
 | → client | `conversation.item.input_audio_transcription.failed` | `{item_id, content_index: 0, error}`: the item couldn't be heard |
 | → client | `error` | `{error: {type, code, message}}` |
 
+- **A `completed` can arrive out of order.** Finals are heard by more than one worker, so a short item
+  can finish before a longer one cut before it. Place items by `previous_item_id` in `committed`, not by
+  arrival.
 - **No `…transcription.delta` events.** OpenAI's deltas only append, but interim text here can
   change ("Quinn" becomes "Qwen" once "three" is heard), so it needs an event of its own.
 - **A client written for OpenAI ignores the extension** and still gets every `completed`.

@@ -1,0 +1,2 @@
+FROM grey-spike
+RUN pip install -q --no-cache-dir websockets
