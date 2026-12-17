@@ -4,6 +4,7 @@ Because a word's name is its time, a live transcript can be checked against the 
 no word may be lost at a cut, or heard twice."""
 
 import io
+import time
 import wave
 
 import numpy as np
@@ -64,6 +65,17 @@ class FakeVad:
         return FakeVadStream().feed(audio)
 
 
+class FakeVoice:
+    """Ready at once, and never asked to speak: for the tests of hearing."""
+
+    ready = True
+    queued = 0
+    names = ("hadley",)
+
+    async def run(self, check) -> None:
+        pass
+
+
 class FakeEngine:
     def __init__(self, ok: bool = True) -> None:
         self.vad = FakeVad()
@@ -88,3 +100,49 @@ class FakeEngine:
                     words.append(Word(f"w{round(t * 100)}", t, round(offset + i * 0.08, 2)))
                 start = None
         return words
+
+
+class Panic(BaseException):
+    """As a fault inside Phonon arrives: not an Exception."""
+
+
+class FakePhonon:
+    """Stands in for Phonon: a tone for a voice. What it is asked to say decides what it does, so each way the
+    real one can fail can be had on demand. `asked` has a line for every load and every text."""
+
+    def __init__(self, asked: list[dict]) -> None:
+        self.asked = asked
+        asked.append({"loaded": True})
+
+    def stream(self, text: str, *, voice: str) -> "FakeSpeech":
+        if "refuse" in text:
+            raise ValueError(f"nothing to synthesize: {text}")
+        self.asked.append(said := {"text": text, "voice": voice})
+        return FakeSpeech(text, said)
+
+
+class FakeSpeech:
+    PIECE = np.where(np.arange(1920) // 27 % 2, 0.25, -0.25).astype(np.float32)  # 80 ms at 24 kHz
+
+    def __init__(self, text: str, said: dict) -> None:
+        self.text, self.said, self.n = text, said, 0
+
+    def __iter__(self) -> "FakeSpeech":
+        return self
+
+    def __next__(self) -> np.ndarray:
+        if "fail at once" in self.text or (self.n == 5 and "fail halfway" in self.text):
+            raise RuntimeError(f"could not say {self.text}")
+        if "panic" in self.text:
+            raise Panic(self.text)
+        if "stay silent" in self.text:
+            time.sleep(3)
+        if "say nothing" in self.text or self.n == (10_000 if "without end" in self.text else 25):  # 25 are 2 s
+            raise StopIteration
+        if "without end" in self.text:
+            time.sleep(0.02)
+        self.n += 1
+        return self.PIECE
+
+    def close(self) -> None:
+        self.said["closed_after"] = self.n

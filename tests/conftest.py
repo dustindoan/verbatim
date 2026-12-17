@@ -8,6 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 import uvicorn
+from fakes import FakeVoice
 
 from verbatim.app import create_app
 from verbatim.config import Config
@@ -17,24 +18,26 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 
 @contextmanager
-def running(make_engine, wait_ready: bool = True, **settings) -> Iterator[str]:
+def running(make_engine, wait_ready: bool = True, make_voice=FakeVoice, **settings) -> Iterator[str]:
     """A real uvicorn server on a free port, in a thread. Yields host:port, once /healthz says ready
-    unless `wait_ready` is false."""
+    unless `wait_ready` is false. `make_voice=None` runs the real voice."""
     cfg = Config(api_key=KEY, **settings)
     server = uvicorn.Server(
-        uvicorn.Config(create_app(cfg, make_engine), host="127.0.0.1", port=0, log_level="warning", ws_max_size=1 << 20)
+        uvicorn.Config(
+            create_app(cfg, make_engine, make_voice), host="127.0.0.1", port=0, log_level="warning", ws_max_size=1 << 20
+        )
     )
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
-    deadline = time.monotonic() + 30
-    while not server.started:
-        assert time.monotonic() < deadline, "server did not start"
-        time.sleep(0.01)
-    host = f"127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}"
-    while wait_ready and httpx.get(f"http://{host}/healthz").status_code != 200:
-        assert time.monotonic() < deadline, "server did not become ready"
-        time.sleep(0.05)
+    deadline = time.monotonic() + 120  # two real models on a busy machine take a while
     try:
+        while not server.started:
+            assert time.monotonic() < deadline, "server did not start"
+            time.sleep(0.01)
+        host = f"127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}"
+        while wait_ready and httpx.get(f"http://{host}/healthz").status_code != 200:
+            assert time.monotonic() < deadline, "server did not become ready"
+            time.sleep(0.05)
         yield host
     finally:
         server.should_exit = True
