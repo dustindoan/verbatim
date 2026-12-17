@@ -5,10 +5,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 MODEL_ID = "parakeet-tdt-0.6b-v2"
+SPEECH_MODEL_ID = "phonon-31m-en"
+SPEECH_VOICE = "hadley"  # when a caller names none: even and clear, by its maker's description
 RATE = 16_000  # Parakeet's own sample rate; everything inside runs at it
 
 MAX_FILE_BYTES = 25 * 1024 * 1024  # OpenAI's own upload limit
 MAX_CLIP_SECONDS = 600
+MAX_SPEECH_CHARS = 4096  # OpenAI's own limit
+MAX_SPEECH_BODY_BYTES = 64 * 1024
 PIECE_SECONDS = 30  # a whole clip longer than this is cut at pauses into pieces no longer
 
 HOP_SECONDS = 0.6  # re-hear the live window this often while someone talks
@@ -36,6 +40,8 @@ class Config:
     threads: int = 1
     max_live_sessions: int = 2
     max_queued_clips: int = 4
+    speech_threads: int = 1
+    max_queued_speech: int = 4
     model_dir: Path = Path("/models")
     idle_seconds: float = IDLE_SECONDS
     session_seconds: float = SESSION_SECONDS
@@ -62,5 +68,7 @@ def from_env() -> Config:
         threads=_int("VERBATIM_THREADS", 1),
         max_live_sessions=_int("VERBATIM_MAX_LIVE_SESSIONS", 2),
         max_queued_clips=_int("VERBATIM_MAX_QUEUED_CLIPS", 4),
+        speech_threads=_int("VERBATIM_SPEECH_THREADS", 1),
+        max_queued_speech=_int("VERBATIM_MAX_QUEUED_SPEECH", 4),
         model_dir=Path(os.environ.get("VERBATIM_MODEL_DIR", "/models")),
     )

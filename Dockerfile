@@ -1,6 +1,6 @@
 # verbatim: built on the box from this repo at a pinned tag (README: How to run).
 
-# The weights, from pinned revisions, sha256 checked. Nothing is fetched at run time.
+# Both models and the voices, from pinned revisions, sha256 checked. Nothing is fetched at run time.
 FROM python:3.12-slim AS weights
 RUN pip install --no-cache-dir huggingface_hub==2.5.0
 COPY fetch_weights.py /fetch_weights.py

@@ -40,9 +40,11 @@ def code(r: httpx.Response) -> tuple[int, str]:
 
 
 def test_health_and_models(fake_server, auth):
-    assert httpx.get(f"http://{fake_server}/healthz").json() == {"status": "ok", "model": MODEL}
+    ok = {"status": "ok", "model": MODEL, "hearing": True, "speaking": True}
+    assert httpx.get(f"http://{fake_server}/healthz").json() == ok
     assert httpx.get(f"http://{fake_server}/v1/models").status_code == 401
-    assert [m["id"] for m in httpx.get(f"http://{fake_server}/v1/models", headers=auth).json()["data"]] == [MODEL]
+    listed = httpx.get(f"http://{fake_server}/v1/models", headers=auth).json()["data"]
+    assert [m["id"] for m in listed] == [MODEL, "phonon-31m-en"]
 
 
 def test_a_whole_clip_in_both_formats(fake_server):

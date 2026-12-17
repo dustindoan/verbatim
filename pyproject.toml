@@ -1,7 +1,7 @@
 [project]
 name = "verbatim"
-version = "0.1.1"
-description = "Live dictation and whole-clip speech-to-text: Parakeet v2 on CPU, OpenAI-compatible, built to sit behind a gateway"
+version = "0.2.0"
+description = "Speech to text, live and whole clips, and text to speech: Parakeet v2 and Phonon on CPU, OpenAI-compatible, built to sit behind a gateway"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12,<3.13"
@@ -15,6 +15,7 @@ dependencies = [
     "websockets>=17.4",
     "python-multipart>=0.0.34",
     "av>=19.0.2",
+    "ptts>=0.9.0",
 ]
 
 [build-system]
@@ -40,6 +41,13 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+# Text is written with every dash, minus, quote and multiplication sign there is; telling them apart is the point.
+"src/verbatim/speak/numbers.py" = ["RUF001"]
+"tests/test_numbers.py" = ["RUF001"]
+"src/verbatim/speak/respell.py" = ["RUF001"]
+"tests/test_respell.py" = ["RUF001"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
